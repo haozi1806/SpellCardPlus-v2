@@ -5,6 +5,7 @@
   "mixins": [],
   "client": [
     "SkillBarScrollMixin",
+    "SkillSelectionSyncMixin",
     "SpellBarOverlayMixin",
     "SpellWheelSelectionMixin"
   ],

@@ -6,9 +6,9 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import com.vanilla_haozi.spellcardplus.api.SpellCardAnimationApi;
+import com.vanilla_haozi.spellcardplus.client.SpellCardDeck.Card;
 import com.vanilla_haozi.spellcardplus.config.SpellCardPlusConfig;
 
-import io.redspace.ironsspellbooks.compat.Curios;
 import io.redspace.skillcasting.cast.SkillcastingData;
 import io.redspace.skillcasting.client.overlays.SkillBarOverlay;
 import io.redspace.skillcasting.cooldown.CooldownInstance;
@@ -22,7 +22,6 @@ import net.minecraft.client.gui.LayeredDraw;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 
@@ -42,15 +41,18 @@ public final class SpellCardStackOverlay {
     private static final long SPREAD_HOLD_MILLIS = 620L;
     private static final long SPREAD_OUT_MILLIS = 180L;
     private static final long CONFIG_CACHE_MILLIS = 250L;
+    private static final String UP_ARROW = "\u25b2";
+    private static final String DOWN_ARROW = "\u25bc";
+    private static final int[] WHEEL_CANDIDATES = new int[2 * (2 * COLLAPSED_CARD_COUNT + 1)];
+    private static int wheelCandidateCount;
     private static LocalPlayer deckPlayer;
-    private static List<SelectionOption> deckOptions = List.of();
+    private static List<Card> deckCards = List.of();
     private static int lastIndex = Integer.MIN_VALUE;
     private static int previousIndex = Integer.MIN_VALUE;
     private static int transitionDirection = 1;
     private static SpellCardAnimationApi.SelectionSource transitionSource = SpellCardAnimationApi.SelectionSource.UNKNOWN;
     private static long transitionStartedAt = Long.MIN_VALUE;
     private static float verticalOffsetStart;
-    private static long spreadStartedAt = Long.MIN_VALUE;
     private static long lastScrollChangedAt = Long.MIN_VALUE;
     private static long lastSelectionChangedAt = Long.MIN_VALUE;
 
@@ -95,17 +97,18 @@ public final class SpellCardStackOverlay {
             reset();
             return;
         }
-        List<SelectionOption> options = SpellCardSelection.spellOptions(manager);
-        int spellCount = options.size();
-        int selectionIndex = SpellCardSelection.deckIndex(options, selectedOption.globalIndex());
+        SpellCardDeck deck = SpellCardDeck.get(manager);
+        List<Card> cards = deck.cards();
+        int spellCount = cards.size();
+        int selectionIndex = deck.deckIndex(selectedOption.globalIndex());
         if (selectionIndex < 0) {
             reset();
             return;
         }
-        if (player != deckPlayer || !options.equals(deckOptions)) {
+        if (player != deckPlayer || cards != deckCards) {
             reset();
             deckPlayer = player;
-            deckOptions = options;
+            deckCards = cards;
         }
 
         long now = Util.getMillis();
@@ -132,16 +135,17 @@ public final class SpellCardStackOverlay {
         }
 
         try {
-            batchedAlpha = -1.0f;
+            batchedAlpha = 1.0f;
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             graphics.enableScissor(0, 0, screenWidth, screenHeight);
             try {
                 if (transitionActive && transitionSource == SpellCardAnimationApi.SelectionSource.WHEEL) {
-                    renderWheelDeck(graphics, options, selectionIndex, spellCount, x, mainY, castingTransform, cooldown, now);
+                    renderWheelDeck(graphics, cards, selectionIndex, spellCount, x, mainY, castingTransform, cooldown, now);
                 } else {
-                    renderVerticalDeck(graphics, options, selectionIndex, spellCount, x, mainY, spread,
-                            castingTransform, cooldown, transitionActive, screenHeight, now);
+                    renderVerticalDeck(graphics, cards, selectionIndex, spellCount, x, mainY, spread,
+                            castingTransform, cooldown, transitionActive, screenHeight, overlayScale, now);
                 }
                 if (!transitionActive) {
                     previousIndex = Integer.MIN_VALUE;
@@ -163,7 +167,6 @@ public final class SpellCardStackOverlay {
                         player, selectedOption, selectionIndex, spellCount, activeCooldown, now);
             }
         } finally {
-            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             if (overlayScaled) {
                 overlayPose.popPose();
             }
@@ -211,58 +214,73 @@ public final class SpellCardStackOverlay {
         transitionStartedAt = now;
         if (transitionSource != SpellCardAnimationApi.SelectionSource.WHEEL) {
             verticalOffsetStart = retainedOffset + SpellCardAnimationApi.signedDistance(selectionIndex, oldIndex, spellCount);
-            spreadStartedAt = now;
             lastScrollChangedAt = now;
         } else {
             verticalOffsetStart = 0.0f;
-            spreadStartedAt = Long.MIN_VALUE;
             lastScrollChangedAt = Long.MIN_VALUE;
+            updateWheelCandidates(oldIndex, selectionIndex, spellCount);
         }
     }
 
-    private static void renderVerticalDeck(GuiGraphics graphics, List<SelectionOption> options,
+    private static void renderVerticalDeck(GuiGraphics graphics, List<Card> cards,
             int selectionIndex, int spellCount, int x, float mainY, float spread,
             SpellCardAnimationApi.CastingTransform castingTransform, float cooldown,
-            boolean transitionActive, int screenHeight, long now) {
-        float offset = currentVerticalOffset(now);
+            boolean transitionActive, int screenHeight, float overlayScale, long now) {
+        float offset = transitionActive ? currentVerticalOffset(now) : 0.0f;
         float transitionProgress = transitionActive ? transitionProgress(now) : 1.0f;
-        int maxVisibleDistance = Math.max(2, screenHeight / 2 / 24 + 2);
-        int maximumDistance = Math.min(spellCount / 2, maxVisibleDistance);
+        float anchorY = mainY + CARD_SIZE / 2.0f;
+        int maximumDistance = maxVisibleDistance(spellCount, screenHeight, anchorY, overlayScale, spread, offset);
         for (int distance = maximumDistance; distance >= 1; distance--) {
             int lowerIndex = Math.floorMod(selectionIndex + distance, spellCount);
             int upperIndex = Math.floorMod(selectionIndex - distance, spellCount);
-            drawVerticallyPositionedCard(graphics, options.get(lowerIndex), lowerIndex, selectionIndex, spellCount,
-                    x, mainY, spread, offset, screenHeight, false, castingTransform, 0.0f, false, transitionProgress);
-            if (upperIndex == lowerIndex) {
-                continue;
+            int lowerDistance = lowerIndex == upperIndex && lowerIndex < selectionIndex ? -distance : distance;
+            drawVerticallyPositionedCard(graphics, cards.get(lowerIndex), lowerDistance + offset,
+                    x, mainY, spread, screenHeight, overlayScale, false, castingTransform, 0.0f, false, transitionProgress);
+            if (upperIndex != lowerIndex) {
+                drawVerticallyPositionedCard(graphics, cards.get(upperIndex), -distance + offset,
+                        x, mainY, spread, screenHeight, overlayScale, false, castingTransform, 0.0f, false, transitionProgress);
             }
-            drawVerticallyPositionedCard(graphics, options.get(upperIndex), upperIndex, selectionIndex, spellCount,
-                    x, mainY, spread, offset, screenHeight, false, castingTransform, 0.0f, false, transitionProgress);
         }
-        drawVerticallyPositionedCard(graphics, options.get(selectionIndex), selectionIndex, selectionIndex, spellCount,
-                x, mainY, spread, offset, screenHeight, true, castingTransform, cooldown, transitionActive, transitionProgress);
+        drawVerticallyPositionedCard(graphics, cards.get(selectionIndex), offset,
+                x, mainY, spread, screenHeight, overlayScale, true, castingTransform, cooldown, transitionActive, transitionProgress);
     }
 
-    private static void drawVerticallyPositionedCard(GuiGraphics graphics, SelectionOption option,
-            int index, int selectedIndex, int spellCount, int x, float mainY, float spread, float offset,
-            int screenHeight, boolean selected, SpellCardAnimationApi.CastingTransform castingTransform,
+    static int maxVisibleDistance(int spellCount, int screenHeight, float anchorY, float scale, float spread, float offset) {
+        if (spread <= 0.001f) {
+            return Math.min(spellCount / 2, COLLAPSED_CARD_COUNT + Mth.ceil(Math.abs(offset)));
+        }
+        // Invert cardY beyond the collapsed stack and include the full card height at each edge.
+        float available = Math.max(anchorY, screenHeight - anchorY) / scale + CARD_SIZE / 2.0f;
+        float collapsedDisplacement = (1.0f - spread) * COLLAPSED_CARD_COUNT * COLLAPSED_STEP;
+        float expandedDistance = (available - collapsedDisplacement) / (EXPANDED_STEP * spread);
+        int distance = Mth.ceil(Math.max(COLLAPSED_CARD_COUNT, expandedDistance) + Math.abs(offset));
+        return Math.min(spellCount / 2, distance);
+    }
+
+    private static void drawVerticallyPositionedCard(GuiGraphics graphics, Card card,
+            float relative, int x, float mainY, float spread, int screenHeight, float overlayScale,
+            boolean selected, SpellCardAnimationApi.CastingTransform castingTransform,
             float cooldown, boolean transitionActive, float transitionProgress) {
-        float relative = SpellCardAnimationApi.signedDistance(index, selectedIndex, spellCount) + offset;
         float y = cardY(mainY, relative, EXPANDED_STEP, spread);
-        if (y + CARD_SIZE < 0.0f || y > screenHeight) {
+        float screenCenterY = mainY + CARD_SIZE / 2.0f + (y - mainY) * overlayScale;
+        float halfSize = (selected ? CARD_SIZE : CARD_SIZE / 2.0f) * overlayScale;
+        if (screenCenterY + halfSize < 0.0f || screenCenterY - halfSize > screenHeight) {
             return;
         }
-        float opacity = cardOpacity(relative, spread) * Mth.lerp(spread, 1.0f, verticalFade(y, screenHeight));
+        float opacity = cardOpacity(relative, spread);
+        if (spread > 0.0f) {
+            opacity *= Mth.lerp(spread, 1.0f, verticalFade(screenCenterY, screenHeight));
+        }
         if (opacity <= 0.001f) {
             return;
         }
-        float centerProximity = 1.0f - Mth.clamp(Math.abs(y - mainY) / EXPANDED_STEP, 0.0f, 1.0f);
-        float emphasis = selected ? spread * centerProximity : 0.0f;
+        float emphasis = selected && spread > 0.0f
+                ? spread * (1.0f - Mth.clamp(Math.abs(y - mainY) / EXPANDED_STEP, 0.0f, 1.0f)) : 0.0f;
         float scale = Mth.lerp(emphasis, 1.0f, SELECTED_SCALE);
         if (selected && emphasis > 0.001f) {
             drawSelectionBackdrop(graphics, x, y, emphasis, opacity);
         }
-        drawSpellCard(graphics, option, x, y, scale, opacity, selected, selected ? 42.0f : 20.0f);
+        drawSpellCard(graphics, card, x, y, scale, opacity, selected, selected ? 42.0f : 20.0f);
         if (selected) {
             drawFixedCooldown(graphics, x, y, scale, opacity, cooldown);
             drawSelectedFrame(graphics, x, y, scale, opacity, castingTransform);
@@ -272,37 +290,15 @@ public final class SpellCardStackOverlay {
         }
     }
 
-    private static void renderWheelDeck(GuiGraphics graphics, List<SelectionOption> options,
+    private static void renderWheelDeck(GuiGraphics graphics, List<Card> cards,
             int selectionIndex, int spellCount, int x, float mainY,
             SpellCardAnimationApi.CastingTransform castingTransform, float cooldown, long now) {
         int oldIndex = Math.floorMod(previousIndex, spellCount);
         float rawProgress = transitionProgress(now);
         float progress = SpellCardAnimationApi.smoothstep(rawProgress);
 
-        int wheelRadius = 2;
-        int[] wheelCandidates = new int[2 * (2 * wheelRadius + 1)];
-        int wheelCandidateCount = 0;
-        for (int wheelCenter : new int[] { oldIndex, selectionIndex }) {
-            for (int delta = -wheelRadius; delta <= wheelRadius; delta++) {
-                int candidate = Math.floorMod(wheelCenter + delta, spellCount);
-                if (candidate == selectionIndex || candidate == oldIndex) {
-                    continue;
-                }
-                boolean duplicate = false;
-                for (int i = 0; i < wheelCandidateCount; i++) {
-                    if (wheelCandidates[i] == candidate) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (duplicate) {
-                    continue;
-                }
-                wheelCandidates[wheelCandidateCount++] = candidate;
-            }
-        }
         for (int w = 0; w < wheelCandidateCount; w++) {
-            int index = wheelCandidates[w];
+            int index = WHEEL_CANDIDATES[w];
             int oldRelative = SpellCardAnimationApi.signedDistance(index, oldIndex, spellCount);
             int newRelative = SpellCardAnimationApi.signedDistance(index, selectionIndex, spellCount);
             float opacity = Mth.lerp(progress, cardOpacity(oldRelative, 0.0f), cardOpacity(newRelative, 0.0f));
@@ -310,14 +306,14 @@ public final class SpellCardStackOverlay {
                 continue;
             }
             float cardY = Mth.lerp(progress, cardY(mainY, oldRelative, 0.0f, 0.0f), cardY(mainY, newRelative, 0.0f, 0.0f));
-            drawSpellCard(graphics, options.get(index), x, cardY, 1.0f, opacity, false, 20.0f);
+            drawSpellCard(graphics, cards.get(index), x, cardY, 1.0f, opacity, false, 20.0f);
         }
 
         int oldRelative = SpellCardAnimationApi.signedDistance(oldIndex, selectionIndex, spellCount);
         float oldTargetY = cardY(mainY, oldRelative, 0.0f, 0.0f);
-        float oldEndOpacity = Math.abs(oldRelative) <= 2 ? 1.0f : 0.0f;
+        float oldEndOpacity = Math.abs(oldRelative) <= COLLAPSED_CARD_COUNT ? 1.0f : 0.0f;
         float retreat = Mth.sin(progress * (float) Math.PI);
-        drawSpellCard(graphics, options.get(oldIndex), x - retreat * 8.0f,
+        drawSpellCard(graphics, cards.get(oldIndex), x - retreat * 8.0f,
                 Mth.lerp(progress, mainY, oldTargetY), 1.0f, Mth.lerp(progress, 1.0f, oldEndOpacity), false, 34.0f);
 
         int incomingRelative = SpellCardAnimationApi.signedDistance(selectionIndex, oldIndex, spellCount);
@@ -330,30 +326,45 @@ public final class SpellCardStackOverlay {
         float selectedY = Mth.lerp(insert, pulledY, mainY);
         float selectedScale = Mth.lerp(insert, 0.96f, 1.0f);
 
-        SelectionOption selectedOption = options.get(selectionIndex);
-        drawSpellCard(graphics, selectedOption, selectedX, selectedY, selectedScale, 1.0f, true, 46.0f);
+        drawSpellCard(graphics, cards.get(selectionIndex), selectedX, selectedY, selectedScale, 1.0f, true, 46.0f);
         drawFixedCooldown(graphics, selectedX, selectedY, selectedScale, 1.0f, cooldown);
         drawSelectedFrame(graphics, selectedX, selectedY, selectedScale, 1.0f, castingTransform);
         drawDirectionArrow(graphics, selectedX, selectedY, transitionDirection, rawProgress, 1.0f);
     }
 
-    private static void drawSpellCard(GuiGraphics graphics, SelectionOption option,
+    private static void updateWheelCandidates(int previous, int selected, int count) {
+        wheelCandidateCount = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            int center = pass == 0 ? previous : selected;
+            candidates: for (int delta = -COLLAPSED_CARD_COUNT; delta <= COLLAPSED_CARD_COUNT; delta++) {
+                int candidate = Math.floorMod(center + delta, count);
+                if (candidate == previous || candidate == selected) {
+                    continue;
+                }
+                for (int i = 0; i < wheelCandidateCount; i++) {
+                    if (WHEEL_CANDIDATES[i] == candidate) {
+                        continue candidates;
+                    }
+                }
+                WHEEL_CANDIDATES[wheelCandidateCount++] = candidate;
+            }
+        }
+    }
+
+    private static void drawSpellCard(GuiGraphics graphics, Card card,
             float x, float y, float scale, float opacity, boolean selected, float z) {
         if (opacity <= 0.001f) {
             return;
         }
         PoseStack poseStack = graphics.pose();
         poseStack.pushPose();
-        poseStack.translate(x + 11.0f, y + 11.0f, z);
-        poseStack.scale(scale, scale, 1.0f);
-        poseStack.translate(-11.0f, -11.0f, 0.0f);
+        positionCard(poseStack, x, y, z, scale);
         switchAlpha(graphics, opacity);
         graphics.blit(SkillBarOverlay.TEXTURE, 0, 0, 66, 84, CARD_SIZE, CARD_SIZE);
         if (!selected) {
-            int frameU = Curios.SPELLBOOK_SLOT.equals(option.castSource().equipmentSlot()) ? 22 : 132;
-            graphics.blit(SkillBarOverlay.TEXTURE, 0, 0, frameU, 84, CARD_SIZE, CARD_SIZE);
+            graphics.blit(SkillBarOverlay.TEXTURE, 0, 0, card.frameU(), 84, CARD_SIZE, CARD_SIZE);
         }
-        graphics.blit(option.getSkill().getIconLocation(), 3, 3, 0.0f, 0.0f, ICON_SIZE, ICON_SIZE, ICON_SIZE, ICON_SIZE);
+        graphics.blit(card.icon(), 3, 3, 0.0f, 0.0f, ICON_SIZE, ICON_SIZE, ICON_SIZE, ICON_SIZE);
         poseStack.popPose();
     }
 
@@ -379,10 +390,8 @@ public final class SpellCardStackOverlay {
         int cooldownHeight = Mth.ceil(ICON_SIZE * cooldown);
         PoseStack poseStack = graphics.pose();
         poseStack.pushPose();
-        poseStack.translate(x + 11.0f, y + 11.0f, 54.0f);
+        positionCard(poseStack, x, y, 54.0f, cardScale);
         switchAlpha(graphics, 1.0f);
-        poseStack.scale(cardScale, cardScale, 1.0f);
-        poseStack.translate(-11.0f, -11.0f, 0.0f);
         int cooldownAlpha = Mth.clamp(Math.round(217.0f * opacity), 0, 255);
         graphics.fill(3, 19 - cooldownHeight, 19, 19, cooldownAlpha << 24 | 0x070512);
         poseStack.popPose();
@@ -392,19 +401,31 @@ public final class SpellCardStackOverlay {
             SpellCardAnimationApi.CastingTransform transform) {
         PoseStack poseStack = graphics.pose();
         poseStack.pushPose();
-        poseStack.translate(x + 11.0f, y + 11.0f, 60.0f);
         float frameScale = cardScale * transform.scale();
-        poseStack.scale(frameScale, frameScale, 1.0f);
-        poseStack.mulPose(Axis.ZP.rotationDegrees(transform.rotationDegrees()));
-        poseStack.translate(-11.0f, -11.0f, 0.0f);
+        if (transform.active()) {
+            poseStack.translate(x + 11.0f, y + 11.0f, 60.0f);
+            poseStack.scale(frameScale, frameScale, 1.0f);
+            poseStack.mulPose(Axis.ZP.rotationDegrees(transform.rotationDegrees()));
+            poseStack.translate(-11.0f, -11.0f, 0.0f);
+        } else {
+            positionCard(poseStack, x, y, 60.0f, frameScale);
+        }
         switchAlpha(graphics, opacity);
         graphics.blit(SkillBarOverlay.TEXTURE, 0, 0, 0, 84, CARD_SIZE, CARD_SIZE);
         poseStack.popPose();
     }
 
+    private static void positionCard(PoseStack pose, float x, float y, float z, float scale) {
+        float shift = CARD_SIZE / 2.0f * (1.0f - scale);
+        pose.translate(x + shift, y + shift, z);
+        if (scale != 1.0f) {
+            pose.scale(scale, scale, 1.0f);
+        }
+    }
+
     private static void drawDirectionArrow(GuiGraphics graphics, float x, float y, int direction, float progress, float opacity) {
         Font font = Minecraft.getInstance().font;
-        MutableComponent arrow = Component.literal(direction < 0 ? "\u25b2" : "\u25bc");
+        String arrow = direction < 0 ? UP_ARROW : DOWN_ARROW;
         float pulse = Mth.sin(Mth.clamp(progress, 0.0f, 1.0f) * (float) Math.PI);
         int alpha = Mth.clamp(Math.round((0.42f + pulse * 0.58f) * opacity * 255.0f), 0, 255);
         PoseStack poseStack = graphics.pose();
@@ -427,8 +448,7 @@ public final class SpellCardStackOverlay {
         return Mth.lerp(spread, collapsedOpacity, 1.0f);
     }
 
-    private static float verticalFade(float y, int screenHeight) {
-        float centerY = y + 11.0f;
+    private static float verticalFade(float centerY, int screenHeight) {
         float halfHeight = Math.max(1.0f, screenHeight * 0.5f - 11.0f);
         float distance = Math.abs(centerY - screenHeight * 0.5f) / halfHeight;
         return 1.0f - SpellCardAnimationApi.smoothstep(distance);
@@ -455,10 +475,14 @@ public final class SpellCardStackOverlay {
     }
 
     private static float spreadProgress(long now) {
-        if (spreadStartedAt == Long.MIN_VALUE || lastScrollChangedAt == Long.MIN_VALUE) {
+        if (lastScrollChangedAt == Long.MIN_VALUE) {
             return 0.0f;
         }
         long idle = now - lastScrollChangedAt;
+        if (idle >= SPREAD_HOLD_MILLIS + SPREAD_OUT_MILLIS) {
+            lastScrollChangedAt = Long.MIN_VALUE;
+            return 0.0f;
+        }
         float close = idle <= SPREAD_HOLD_MILLIS
                 ? 1.0f
                 : 1.0f - SpellCardAnimationApi.smoothstep((idle - SPREAD_HOLD_MILLIS) / (float) SPREAD_OUT_MILLIS);
@@ -482,12 +506,12 @@ public final class SpellCardStackOverlay {
         return verticalOffsetStart * (1.0f - SpellCardAnimationApi.smoothstep(transitionProgress(now)));
     }
 
-    private static void reset() {
+    static void reset() {
         if (deckPlayer == null) {
             return;
         }
         deckPlayer = null;
-        deckOptions = List.of();
+        deckCards = List.of();
         SpellCardInfo.reset();
         SpellCardAnimationApi.reset();
         lastIndex = Integer.MIN_VALUE;
@@ -495,7 +519,6 @@ public final class SpellCardStackOverlay {
         transitionSource = SpellCardAnimationApi.SelectionSource.UNKNOWN;
         transitionStartedAt = Long.MIN_VALUE;
         verticalOffsetStart = 0.0f;
-        spreadStartedAt = Long.MIN_VALUE;
         lastScrollChangedAt = Long.MIN_VALUE;
         lastSelectionChangedAt = Long.MIN_VALUE;
     }

@@ -1,8 +1,5 @@
 package com.vanilla_haozi.spellcardplus.client;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import com.vanilla_haozi.spellcardplus.api.SpellCardAnimationApi;
 import com.vanilla_haozi.spellcardplus.config.SpellCardPlusConfig;
 
@@ -26,57 +23,31 @@ public final class SpellCardSelection {
         return option != null && option.getSkill() instanceof AbstractSpell;
     }
 
-    static List<SelectionOption> spellOptions(SkillSelectionManager manager) {
-        List<SelectionOption> spells = new ArrayList<>();
-        for (SelectionOption option : manager.getAllOptions()) {
-            if (isSpell(option)) {
-                spells.add(option);
-            }
-        }
-        return spells;
-    }
-
-    static int deckIndex(List<SelectionOption> spells, int globalIndex) {
-        for (int index = 0; index < spells.size(); index++) {
-            if (spells.get(index).globalIndex() == globalIndex) {
-                return index;
-            }
-        }
-        return -1;
-    }
-
-    static int nextSpellIndex(SkillSelectionManager manager, int direction) {
-        List<SelectionOption> options = manager.getAllOptions();
-        int current = manager.getGlobalSelectionIndex();
-        for (int offset = 1; offset <= options.size(); offset++) {
-            SelectionOption option = options.get(Math.floorMod(current + direction * offset, options.size()));
-            if (isSpell(option)) {
-                return option.globalIndex();
-            }
-        }
-        return current;
-    }
-
     public static void signalSelection(int target, SpellCardAnimationApi.SelectionSource source) {
         LocalPlayer player = Minecraft.getInstance().player;
-        if (!replacesSkillBar(player)) {
+        if (player == null || player.isSpectator() || !SpellCardPlusConfig.enabled()) {
             return;
         }
         SkillSelectionManager manager = SkillcastingData.get(player).selectionManager();
-        if (!isSpell(manager.getOptionAt(target))) {
+        int current = manager.getGlobalSelectionIndex();
+        if (current == target || !isSpell(manager.getOptionAt(current)) || !isSpell(manager.getOptionAt(target))) {
             return;
         }
-        List<SelectionOption> spells = spellOptions(manager);
-        int previous = deckIndex(spells, manager.getGlobalSelectionIndex());
-        int selected = deckIndex(spells, target);
+        signalSelection(SpellCardDeck.get(manager), current, target, source);
+    }
+
+    static void signalSelection(SpellCardDeck deck, int current, int target, SpellCardAnimationApi.SelectionSource source) {
+        int previous = deck.deckIndex(current);
+        int selected = deck.deckIndex(target);
         if (previous < 0 || selected < 0 || previous == selected) {
             return;
         }
+        int count = deck.cards().size();
         if (source == SpellCardAnimationApi.SelectionSource.WHEEL) {
-            SpellCardAnimationApi.signalWheelSelection(previous, selected, spells.size());
+            SpellCardAnimationApi.signalWheelSelection(previous, selected, count);
         } else {
-            SpellCardAnimationApi.signalScrollSelection(previous, selected, spells.size());
+            SpellCardAnimationApi.signalScrollSelection(previous, selected, count);
         }
-        SpellCardStackOverlay.playSelectionSound(previous, selected, spells.size());
+        SpellCardStackOverlay.playSelectionSound(previous, selected, count);
     }
 }
