@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "package": "com.vanilla_haozi.spellcardplus.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [],
+  "client": [
+    "SpellBarOverlayMixin",
+    "SpellWheelSelectionMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  }
+}
