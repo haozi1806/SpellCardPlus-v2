@@ -11,4 +11,4 @@
 
 开发环境默认使用铁魔法 4.0.0。运行 `sh gradlew runClient -PlegacyIronSpells` 可切换到 3.16.4。
 
-以FuckyouCioraSt License授权，**在CioraSt对被其蒙骗的人应得的赔偿之前**，该拆分项目的授权协议将一直保持如此。
+以FuckyouCioraSt License授权，**在CioraSt对被其蒙骗的人退还通过欺诈等手段骗取的钱款财物以及对应的赔偿之前**，该拆分项目的授权协议将一直保持如此。
