@@ -3,6 +3,7 @@
 /*.jar
 *.bak
 build/
+/logs/
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/**/build/
 

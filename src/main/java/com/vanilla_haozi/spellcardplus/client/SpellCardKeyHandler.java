@@ -1,13 +1,12 @@
 package com.vanilla_haozi.spellcardplus.client;
 
-import com.vanilla_haozi.spellcardplus.api.SpellCardAnimationApi;
+import com.vanilla_haozi.spellcardplus.api.SpellCardAnimationApi.SelectionSource;
 import com.vanilla_haozi.spellcardplus.config.SpellCardPlusConfig;
 
-import io.redspace.ironsspellbooks.api.magic.SpellSelectionManager;
-import io.redspace.ironsspellbooks.player.ClientMagicData;
-
-import net.minecraft.Util;
+import io.redspace.skillcasting.cast.SkillcastingData;
+import io.redspace.skillcasting.selection.SkillSelectionManager;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -19,65 +18,34 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
  */
 @EventBusSubscriber(modid = "spellcardplus", value = Dist.CLIENT)
 public final class SpellCardKeyHandler {
-    private static final long CONFIG_CACHE_MILLIS = 250L;
-
-    private static long configCacheAt = Long.MIN_VALUE;
-    private static boolean cachedEnabled = true;
-    private static boolean cachedAcceptsKeyboard = true;
-
     private SpellCardKeyHandler() {
-    }
-
-    private static void refreshConfigCache() {
-        long now = Util.getMillis();
-        if (configCacheAt != Long.MIN_VALUE && now - configCacheAt < CONFIG_CACHE_MILLIS) {
-            return;
-        }
-        configCacheAt = now;
-        cachedEnabled = SpellCardPlusConfig.enabled();
-        cachedAcceptsKeyboard = SpellCardPlusConfig.acceptsKeyboard();
     }
 
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         Minecraft minecraft = Minecraft.getInstance();
+        LocalPlayer player = minecraft.player;
         while (SpellCardKeyBindings.TOGGLE_HUD.consumeClick()) {
-            refreshConfigCache();
-            boolean enabled = !cachedEnabled;
+            boolean enabled = !SpellCardPlusConfig.enabled();
             SpellCardPlusConfig.setEnabled(enabled);
-            cachedEnabled = enabled;
-            configCacheAt = Long.MIN_VALUE;
-            if (minecraft.player == null) {
-                continue;
+            if (player != null) {
+                player.displayClientMessage(
+                        Component.translatable(enabled ? "message.spellcardplus.enabled" : "message.spellcardplus.disabled"), true);
             }
-            minecraft.player.displayClientMessage(
-                    Component.translatable(enabled ? "message.spellcardplus.enabled" : "message.spellcardplus.disabled"), true);
         }
-        if (minecraft.level == null || minecraft.player == null) {
-            return;
-        }
-        refreshConfigCache();
-        if (!cachedEnabled || !cachedAcceptsKeyboard) {
-            return;
-        }
-        boolean previous = SpellCardKeyBindings.PREVIOUS_SPELL.consumeClick();
-        boolean next = !previous && SpellCardKeyBindings.NEXT_SPELL.consumeClick();
-        if (!previous && !next) {
-            return;
-        }
-        switchSpell(previous);
-    }
 
-    private static void switchSpell(boolean previous) {
-        SpellSelectionManager manager = ClientMagicData.getSpellSelectionManager();
-        int count = manager.getSpellCount();
-        if (count <= 1) {
+        boolean previous = SpellCardKeyBindings.PREVIOUS_SPELL.consumeClick();
+        boolean next = SpellCardKeyBindings.NEXT_SPELL.consumeClick();
+        if ((!previous && !next) || player == null || player.isSpectator() || minecraft.screen != null
+                || !SpellCardPlusConfig.enabled() || !SpellCardPlusConfig.acceptsKeyboard()) {
             return;
         }
-        int current = manager.getGlobalSelectionIndex();
-        int target = Math.floorMod(current + (previous ? -1 : 1), count);
-        SpellCardAnimationApi.signalScrollSelection(current, target, count);
-        SpellCardStackOverlay.playSelectionSound(current, target, count);
-        manager.makeSelection(target);
+
+        SkillSelectionManager manager = SkillcastingData.get(player).selectionManager();
+        int target = SpellCardSelection.nextSpellIndex(manager, previous ? -1 : 1);
+        if (target >= 0 && target != manager.getGlobalSelectionIndex()) {
+            SpellCardSelection.signalSelection(target, SelectionSource.SCROLL);
+            manager.makeSelection(target);
+        }
     }
 }

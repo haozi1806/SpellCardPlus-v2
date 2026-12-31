@@ -37,13 +37,11 @@ public final class SpellCardAnimationApi {
 
     public static SelectionTransition consumeSelectionTransition(int previousIndex, int selectedIndex, int spellCount) {
         long now = Util.getMillis();
-        boolean matchingIndices = pendingPreviousIndex == Integer.MIN_VALUE
-                || (pendingPreviousIndex == previousIndex && pendingSelectedIndex == selectedIndex);
+        boolean matchingIndices = pendingPreviousIndex == previousIndex && pendingSelectedIndex == selectedIndex;
         SelectionSource source = now <= pendingExpiresAt && matchingIndices ? pendingSource : SelectionSource.UNKNOWN;
-        int direction = pendingDirection;
-        if (direction == 0) {
-            direction = signedDistance(selectedIndex, previousIndex, spellCount) < 0 ? -1 : 1;
-        }
+        int direction = source == SelectionSource.UNKNOWN
+                ? (signedDistance(selectedIndex, previousIndex, spellCount) < 0 ? -1 : 1)
+                : pendingDirection;
         long startedAt = source == SelectionSource.UNKNOWN || pendingStartedAt == Long.MIN_VALUE ? now : pendingStartedAt;
         clearPendingSelection();
         return new SelectionTransition(source, direction, startedAt);
@@ -79,12 +77,11 @@ public final class SpellCardAnimationApi {
     }
 
     public static void reset() {
-        pendingSource = SelectionSource.UNKNOWN;
-        pendingDirection = 0;
-        pendingPreviousIndex = Integer.MIN_VALUE;
-        pendingSelectedIndex = Integer.MIN_VALUE;
-        pendingStartedAt = Long.MIN_VALUE;
-        pendingExpiresAt = Long.MIN_VALUE;
+        clearPendingSelection();
+        resetCasting();
+    }
+
+    public static void resetCasting() {
         castingStartedAt = Long.MIN_VALUE;
         castingMinimumEndAt = Long.MIN_VALUE;
         lastCastingHint = false;
