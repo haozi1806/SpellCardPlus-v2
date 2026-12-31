@@ -1,0 +1,26 @@
+package com.vanilla_haozi.spellcardplus.mixin.legacy;
+
+import com.vanilla_haozi.spellcardplus.client.SpellCardSelection;
+
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.gui.GuiGraphics;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+/**
+ * 卡堆显示法术时隐藏旧版法术条。
+ */
+@Pseudo
+@Mixin(targets = "io.redspace.ironsspellbooks.gui.overlays.SpellBarOverlay", remap = false)
+public abstract class SpellBarOverlayMixin {
+    @Inject(method = "render(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/client/DeltaTracker;)V",
+            at = @At("HEAD"), cancellable = true, remap = false)
+    private void spellcardPlus$replaceSkillBar(GuiGraphics graphics, DeltaTracker deltaTracker, CallbackInfo callbackInfo) {
+        if (SpellCardSelection.shouldReplaceSpellBar()) {
+            callbackInfo.cancel();
+        }
+    }
+}

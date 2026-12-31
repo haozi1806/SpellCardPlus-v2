@@ -3,8 +3,7 @@ package com.vanilla_haozi.spellcardplus;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
-import com.vanilla_haozi.spellcardplus.client.SpellCardClientEvents;
-import com.vanilla_haozi.spellcardplus.client.SpellCardKeyBindings;
+import com.vanilla_haozi.spellcardplus.compat.CompatRegistry;
 import com.vanilla_haozi.spellcardplus.config.SpellCardPlusConfig;
 
 import net.neoforged.api.distmarker.Dist;
@@ -21,8 +20,7 @@ public class SpellCardPlus {
     public SpellCardPlus(IEventBus modEventBus, ModContainer modContainer) {
         SpellCardPlusConfig.register(modContainer);
         if (FMLEnvironment.dist == Dist.CLIENT) {
-            modEventBus.addListener(SpellCardClientEvents::registerOverlays);
-            modEventBus.addListener(SpellCardKeyBindings::registerKeyMappings);
+            CompatRegistry.registerClient(modEventBus);
         }
     }
 }

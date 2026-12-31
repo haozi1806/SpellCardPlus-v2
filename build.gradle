@@ -12,6 +12,21 @@ tasks.named('wrapper', Wrapper).configure {
 version = mod_version
 group = mod_group_id
 
+sourceSets {
+    legacy {
+        java.srcDirs = sourceSets.main.java.srcDirs
+        java.include "**/compat/legacy/**", "**/mixin/legacy/**"
+        compileClasspath += sourceSets.main.output
+    }
+    main {
+        java.exclude "**/compat/legacy/**", "**/mixin/legacy/**"
+    }
+}
+
+tasks.named("jar", Jar).configure {
+    from(sourceSets.legacy.output)
+}
+
 sourceSets.main.resources {
     srcDir('src/generated/resources')
 
@@ -84,20 +99,43 @@ neoForge {
         }
     }
 
+    addModdingDependenciesTo(sourceSets.legacy)
+
     mods {
         "${mod_id}" {
             sourceSet(sourceSets.main)
+            sourceSet(sourceSets.legacy)
         }
     }
 }
 
+def legacyRuntime = providers.gradleProperty("legacyIronSpells").isPresent()
+def legacyIronSpells = providers.gradleProperty("legacyIronSpellsJar")
+        .map { files(it) }
+        .getOrElse("curse.maven:irons-spells-n-spellbooks-855414:9702219")
+
+configurations {
+    sharedModDependencies
+    implementation.extendsFrom(sharedModDependencies)
+    legacyCompileOnly.extendsFrom(sharedModDependencies)
+}
+
 dependencies {
-    implementation "curse.maven:irons-spells-n-spellbooks-855414:10753741"
-    implementation "io.redspace:skillcasting:1.21.1-1.0.0"
-    implementation "io.redspace:irons_lib:1.21.1-2.5.0"
-    implementation "software.bernie.geckolib:geckolib-neoforge-1.21.1:4.7.5.1"
-    implementation "top.theillusivec4.curios:curios-neoforge:9.5.1+1.21.1"
-    implementation "dev.kosmx.player-anim:player-animation-lib-forge:2.0.4+1.21.1"
+    def modernIronSpells = "curse.maven:irons-spells-n-spellbooks-855414:10753741"
+    def skillcasting = "io.redspace:skillcasting:1.21.1-1.0.0"
+    compileOnly modernIronSpells
+    compileOnly skillcasting
+    legacyCompileOnly legacyIronSpells
+    if (legacyRuntime) {
+        runtimeOnly legacyIronSpells
+    } else {
+        runtimeOnly modernIronSpells
+        runtimeOnly skillcasting
+    }
+    sharedModDependencies "io.redspace:irons_lib:1.21.1-2.5.0"
+    sharedModDependencies "software.bernie.geckolib:geckolib-neoforge-1.21.1:4.7.5.1"
+    sharedModDependencies "top.theillusivec4.curios:curios-neoforge:9.5.1+1.21.1"
+    sharedModDependencies "dev.kosmx.player-anim:player-animation-lib-forge:2.0.4+1.21.1"
 }
 
 var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {

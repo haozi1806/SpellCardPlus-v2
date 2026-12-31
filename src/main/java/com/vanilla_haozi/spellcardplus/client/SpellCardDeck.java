@@ -1,99 +1,70 @@
 package com.vanilla_haozi.spellcardplus.client;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import javax.annotation.Nullable;
 
-import io.redspace.ironsspellbooks.compat.Curios;
-import io.redspace.skillcasting.selection.SkillSelectionManager;
-import io.redspace.skillcasting.selection.SkillSelectionManager.SelectionOption;
 import net.minecraft.resources.ResourceLocation;
 
-/** Client-thread cache of the Iron's Spells entries in Skillcasting's selection order. */
+/** Client-thread cache of the spell cards in the active selection manager's order. */
 public final class SpellCardDeck {
-    private static SkillSelectionManager cachedManager;
-    private static SpellCardDeck cachedDeck;
-    private static boolean dirty;
-
     private final List<Card> cards;
     private final int[] indices;
+    private int selectedGlobalIndex;
 
-    private SpellCardDeck(SkillSelectionManager manager, SpellCardDeck previous) {
-        int count = manager.getSkillCount();
-        indices = new int[count];
+    public SpellCardDeck(List<Card> cards, int optionCount) {
+        this.cards = List.copyOf(cards);
+        indices = new int[optionCount];
         Arrays.fill(indices, -1);
-        List<Card> spells = new ArrayList<>();
-        for (int index = 0; index < count; index++) {
-            SelectionOption option = manager.getOptionAt(index);
-            if (SpellCardSelection.isSpell(option)) {
-                indices[index] = spells.size();
-                spells.add(new Card(option));
-            }
-        }
-        cards = previous != null && spells.equals(previous.cards) ? previous.cards : List.copyOf(spells);
-    }
-
-    static SpellCardDeck get(SkillSelectionManager manager) {
-        if (manager != cachedManager) {
-            cachedDeck = new SpellCardDeck(manager, null);
-            cachedManager = manager;
-            dirty = false;
-        } else if (dirty) {
-            if (!cachedDeck.matches(manager)) {
-                cachedDeck = new SpellCardDeck(manager, cachedDeck);
-            }
-            dirty = false;
-        }
-        return cachedDeck;
-    }
-
-    private boolean matches(SkillSelectionManager manager) {
-        if (manager.getSkillCount() != indices.length) {
-            return false;
-        }
-        for (int index = 0; index < indices.length; index++) {
-            SelectionOption option = manager.getOptionAt(index);
-            int cardIndex = indices[index];
-            if (cardIndex < 0 ? SpellCardSelection.isSpell(option) : !cards.get(cardIndex).option().equals(option)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    public static void invalidate(SkillSelectionManager manager) {
-        if (manager == cachedManager) {
-            dirty = true;
+        for (int index = 0; index < cards.size(); index++) {
+            indices[cards.get(index).globalIndex()] = index;
         }
     }
 
-    static void clear() {
-        cachedManager = null;
-        cachedDeck = null;
-        dirty = false;
+    public SpellCardDeck withSelection(int globalIndex) {
+        selectedGlobalIndex = globalIndex;
+        return this;
     }
 
-    List<Card> cards() {
+    public int optionCount() {
+        return indices.length;
+    }
+
+    public List<Card> cards() {
         return cards;
     }
 
-    int deckIndex(int globalIndex) {
+    int selectedGlobalIndex() {
+        return selectedGlobalIndex;
+    }
+
+    int selectedCardIndex() {
+        return deckIndex(selectedGlobalIndex);
+    }
+
+    public int deckIndex(int globalIndex) {
         return globalIndex >= 0 && globalIndex < indices.length ? indices[globalIndex] : -1;
     }
 
-    int nextSpellIndex(int current, int direction) {
+    @Nullable
+    public Card cardAt(int globalIndex) {
+        int index = deckIndex(globalIndex);
+        return index < 0 ? null : cards.get(index);
+    }
+
+    int nextSpellIndex(int direction) {
         int count = cards.size();
         if (count == 0) {
-            return current;
+            return selectedGlobalIndex;
         }
-        int selected = deckIndex(current);
+        int selected = selectedCardIndex();
         if (selected < 0) {
             // Find the insertion point for the currently selected non-spell skill.
             int first = 0;
             int last = count;
             while (first < last) {
                 int middle = (first + last) >>> 1;
-                if (cards.get(middle).option().globalIndex() < current) {
+                if (cards.get(middle).globalIndex() < selectedGlobalIndex) {
                     first = middle + 1;
                 } else {
                     last = middle;
@@ -101,13 +72,17 @@ public final class SpellCardDeck {
             }
             selected = direction < 0 ? first : first - 1;
         }
-        return cards.get(Math.floorMod(selected + direction, count)).option().globalIndex();
+        return cards.get(Math.floorMod(selected + direction, count)).globalIndex();
     }
 
-    record Card(SelectionOption option, ResourceLocation icon, int frameU) {
-        private Card(SelectionOption option) {
-            this(option, option.getSkill().getIconLocation(),
-                    Curios.SPELLBOOK_SLOT.equals(option.castSource().equipmentSlot()) ? 22 : 132);
+    public record Card(Object spellOption, int globalIndex, ResourceLocation icon,
+            @Nullable ResourceLocation iconSprite, boolean fromSpellbook) {
+        public Card(Object spellOption, int globalIndex, ResourceLocation icon, boolean fromSpellbook) {
+            this(spellOption, globalIndex, icon, SpellCardTextures.spriteId(icon), fromSpellbook);
+        }
+
+        int frameU() {
+            return fromSpellbook ? 22 : 132;
         }
     }
 }

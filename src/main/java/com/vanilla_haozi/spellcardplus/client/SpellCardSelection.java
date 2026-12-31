@@ -1,12 +1,9 @@
 package com.vanilla_haozi.spellcardplus.client;
 
 import com.vanilla_haozi.spellcardplus.api.SpellCardAnimationApi;
+import com.vanilla_haozi.spellcardplus.compat.CompatRegistry;
 import com.vanilla_haozi.spellcardplus.config.SpellCardPlusConfig;
 
-import io.redspace.ironsspellbooks.spells.AbstractSpell;
-import io.redspace.skillcasting.cast.SkillcastingData;
-import io.redspace.skillcasting.selection.SkillSelectionManager;
-import io.redspace.skillcasting.selection.SkillSelectionManager.SelectionOption;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 
@@ -14,13 +11,10 @@ public final class SpellCardSelection {
     private SpellCardSelection() {
     }
 
-    public static boolean replacesSkillBar(LocalPlayer player) {
+    public static boolean shouldReplaceSpellBar() {
+        LocalPlayer player = Minecraft.getInstance().player;
         return player != null && !player.isSpectator() && SpellCardPlusConfig.enabled()
-                && isSpell(SkillcastingData.get(player).selectionManager().getSelection());
-    }
-
-    static boolean isSpell(SelectionOption option) {
-        return option != null && option.getSkill() instanceof AbstractSpell;
+                && CompatRegistry.backend().hasSelectedSpell(player);
     }
 
     public static void signalSelection(int target, SpellCardAnimationApi.SelectionSource source) {
@@ -28,16 +22,14 @@ public final class SpellCardSelection {
         if (player == null || player.isSpectator() || !SpellCardPlusConfig.enabled()) {
             return;
         }
-        SkillSelectionManager manager = SkillcastingData.get(player).selectionManager();
-        int current = manager.getGlobalSelectionIndex();
-        if (current == target || !isSpell(manager.getOptionAt(current)) || !isSpell(manager.getOptionAt(target))) {
-            return;
+        SpellCardDeck deck = CompatRegistry.backend().currentDeck(player);
+        if (deck != null) {
+            signalSelection(deck, target, source);
         }
-        signalSelection(SpellCardDeck.get(manager), current, target, source);
     }
 
-    static void signalSelection(SpellCardDeck deck, int current, int target, SpellCardAnimationApi.SelectionSource source) {
-        int previous = deck.deckIndex(current);
+    static void signalSelection(SpellCardDeck deck, int target, SpellCardAnimationApi.SelectionSource source) {
+        int previous = deck.selectedCardIndex();
         int selected = deck.deckIndex(target);
         if (previous < 0 || selected < 0 || previous == selected) {
             return;

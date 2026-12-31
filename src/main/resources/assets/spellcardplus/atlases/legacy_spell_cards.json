@@ -1,0 +1,13 @@
+{
+    "sources": [
+        {
+            "type": "directory",
+            "source": "gui/spell_icons",
+            "prefix": "gui/spell_icons/"
+        },
+        {
+            "type": "single",
+            "resource": "irons_spellbooks:gui/icons"
+        }
+    ]
+}

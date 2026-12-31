@@ -1,13 +1,17 @@
 {
   "required": true,
   "package": "com.vanilla_haozi.spellcardplus.mixin",
+  "plugin": "com.vanilla_haozi.spellcardplus.compat.SpellCardMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [],
   "client": [
-    "SkillBarScrollMixin",
-    "SkillSelectionSyncMixin",
-    "SpellBarOverlayMixin",
-    "SpellWheelSelectionMixin"
+    "legacy.SpellBarOverlayMixin",
+    "legacy.SpellBarScrollMixin",
+    "legacy.SpellWheelSelectionMixin",
+    "skillcasting.SkillBarScrollMixin",
+    "skillcasting.SkillSelectionSyncMixin",
+    "skillcasting.SpellBarOverlayMixin",
+    "skillcasting.SpellWheelSelectionMixin"
   ],
   "injectors": {
     "defaultRequire": 1

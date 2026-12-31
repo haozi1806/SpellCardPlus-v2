@@ -1,29 +1,35 @@
 package com.vanilla_haozi.spellcardplus.client;
 
 import java.util.List;
+import javax.annotation.Nullable;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.math.Axis;
 import com.vanilla_haozi.spellcardplus.api.SpellCardAnimationApi;
 import com.vanilla_haozi.spellcardplus.client.SpellCardDeck.Card;
+import com.vanilla_haozi.spellcardplus.compat.CompatRegistry;
+import com.vanilla_haozi.spellcardplus.compat.SpellCardBackend;
+import com.vanilla_haozi.spellcardplus.compat.SpellCardState;
 import com.vanilla_haozi.spellcardplus.config.SpellCardPlusConfig;
 
-import io.redspace.skillcasting.cast.SkillcastingData;
-import io.redspace.skillcasting.client.overlays.SkillBarOverlay;
-import io.redspace.skillcasting.cooldown.CooldownInstance;
-import io.redspace.skillcasting.selection.SkillSelectionManager;
-import io.redspace.skillcasting.selection.SkillSelectionManager.SelectionOption;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.LayeredDraw;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
-import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
+import org.joml.Matrix4f;
 
 /**
  * 法术卡堆 HUD：折叠态为纵向卡堆，滚轮/键盘切换时摊开，轮盘选择时播放插入动画，
@@ -32,6 +38,9 @@ import net.minecraft.util.Mth;
 public final class SpellCardStackOverlay {
     private static final int CARD_SIZE = 22;
     private static final int ICON_SIZE = 16;
+    private static final float CARD_TEXTURE_SIZE = 256.0f;
+    private static final int CARD_TEXTURE_V = 84;
+    private static final int CARD_BACKGROUND_U = 66;
     private static final int COLLAPSED_CARD_COUNT = 2;
     private static final float COLLAPSED_STEP = 6.0f;
     private static final float EXPANDED_STEP = 24.0f;
@@ -43,6 +52,7 @@ public final class SpellCardStackOverlay {
     private static final long CONFIG_CACHE_MILLIS = 250L;
     private static final String UP_ARROW = "\u25b2";
     private static final String DOWN_ARROW = "\u25bc";
+    private static final SpellCardState SELECTED_STATE = new SpellCardState();
     private static final int[] WHEEL_CANDIDATES = new int[2 * (2 * COLLAPSED_CARD_COUNT + 1)];
     private static int wheelCandidateCount;
     private static LocalPlayer deckPlayer;
@@ -64,6 +74,9 @@ public final class SpellCardStackOverlay {
     private static long snapshotInfoHoldMillis = 1500L;
 
     private static float batchedAlpha = -1.0f;
+    // Submit before changing alpha or drawing a layer that uses a different shader or texture.
+    @Nullable
+    private static BufferBuilder cardBatch;
 
     public static final LayeredDraw.Layer OVERLAY =
             (graphics, deltaTracker) -> render(graphics, graphics.guiWidth(), graphics.guiHeight());
@@ -90,21 +103,16 @@ public final class SpellCardStackOverlay {
             reset();
             return;
         }
-        SkillcastingData data = SkillcastingData.get(player);
-        SkillSelectionManager manager = data.selectionManager();
-        SelectionOption selectedOption = manager.getSelection();
-        if (!SpellCardSelection.isSpell(selectedOption)) {
-            reset();
-            return;
-        }
-        SpellCardDeck deck = SpellCardDeck.get(manager);
-        List<Card> cards = deck.cards();
-        int spellCount = cards.size();
-        int selectionIndex = deck.deckIndex(selectedOption.globalIndex());
+        SpellCardBackend backend = CompatRegistry.backend();
+        SpellCardDeck deck = backend.currentDeck(player);
+        int selectionIndex = deck == null ? -1 : deck.selectedCardIndex();
         if (selectionIndex < 0) {
             reset();
             return;
         }
+        List<Card> cards = deck.cards();
+        Card selectedCard = cards.get(selectionIndex);
+        int spellCount = cards.size();
         if (player != deckPlayer || cards != deckCards) {
             reset();
             deckPlayer = player;
@@ -114,9 +122,9 @@ public final class SpellCardStackOverlay {
         long now = Util.getMillis();
         refreshConfigSnapshot(now);
         updateSelection(selectionIndex, spellCount, now);
-        CooldownInstance activeCooldown = data.cooldowns().get(selectedOption.skillData().getHolder());
-        float cooldown = activeCooldown == null ? 0.0f : Mth.clamp(activeCooldown.getCooldownPercent(), 0.0f, 1.0f);
-        boolean castingSelected = data.isCasting() && data.getActiveSkill() == selectedOption.getSkill();
+        backend.readSpellState(player, selectedCard, SELECTED_STATE);
+        float cooldown = Mth.clamp(SELECTED_STATE.cooldownPercent(), 0.0f, 1.0f);
+        boolean castingSelected = SELECTED_STATE.casting();
 
         int x = snapshotPosX;
         float mainY = screenHeight * snapshotCenterY - CARD_SIZE / 2.0f;
@@ -153,6 +161,7 @@ public final class SpellCardStackOverlay {
                     verticalOffsetStart = 0.0f;
                 }
             } finally {
+                flushCards();
                 switchAlpha(graphics, 1.0f);
                 graphics.disableScissor();
             }
@@ -164,7 +173,7 @@ public final class SpellCardStackOverlay {
                     || castingSelected;
             if (showPersistentInfo) {
                 SpellCardInfo.render(graphics, x + CARD_SIZE + 13.0f, mainY - 4.0f,
-                        player, selectedOption, selectionIndex, spellCount, activeCooldown, now);
+                        player, backend, selectedCard, selectionIndex, spellCount, SELECTED_STATE, now);
             }
         } finally {
             if (overlayScaled) {
@@ -188,6 +197,7 @@ public final class SpellCardStackOverlay {
         if (alpha == batchedAlpha) {
             return;
         }
+        flushCards();
         graphics.flush();
         batchedAlpha = alpha;
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, alpha);
@@ -358,17 +368,83 @@ public final class SpellCardStackOverlay {
         }
         PoseStack poseStack = graphics.pose();
         poseStack.pushPose();
-        positionCard(poseStack, x, y, z, scale);
-        switchAlpha(graphics, opacity);
-        graphics.blit(SkillBarOverlay.TEXTURE, 0, 0, 66, 84, CARD_SIZE, CARD_SIZE);
-        if (!selected) {
-            graphics.blit(SkillBarOverlay.TEXTURE, 0, 0, card.frameU(), 84, CARD_SIZE, CARD_SIZE);
+        try {
+            positionCard(poseStack, x, y, z, scale);
+            switchAlpha(graphics, opacity);
+            Matrix4f matrix = poseStack.last().pose();
+            TextureAtlasSprite cardSheet = SpellCardTextures.cardSheet();
+            TextureAtlasSprite icon = SpellCardTextures.icon(card.iconSprite());
+            if (cardSheet != null && icon != null) {
+                BufferBuilder buffer = cardBuffer();
+                addCardQuad(buffer, matrix, cardSheet, CARD_BACKGROUND_U);
+                if (!selected) {
+                    addCardQuad(buffer, matrix, cardSheet, card.frameU());
+                }
+                addQuad(buffer, matrix, 3, ICON_SIZE, icon.getU0(), icon.getU1(), icon.getV0(), icon.getV1());
+            } else {
+                // Keep the original path for standalone textures and unstitched addon icons.
+                flushCards();
+                drawCardBackground(matrix, card.frameU(), selected);
+                graphics.blit(card.icon(), 3, 3, 0.0f, 0.0f, ICON_SIZE, ICON_SIZE, ICON_SIZE, ICON_SIZE);
+            }
+        } finally {
+            poseStack.popPose();
         }
-        graphics.blit(card.icon(), 3, 3, 0.0f, 0.0f, ICON_SIZE, ICON_SIZE, ICON_SIZE, ICON_SIZE);
-        poseStack.popPose();
+    }
+
+    private static BufferBuilder cardBuffer() {
+        if (cardBatch == null) {
+            cardBatch = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+        }
+        return cardBatch;
+    }
+
+    private static void flushCards() {
+        if (cardBatch != null) {
+            BufferBuilder buffer = cardBatch;
+            cardBatch = null;
+            RenderSystem.setShaderTexture(0, SpellCardTextures.TEXTURE);
+            RenderSystem.setShader(GameRenderer::getPositionTexShader);
+            BufferUploader.drawWithShader(buffer.buildOrThrow());
+        }
+    }
+
+    private static void drawCardBackground(Matrix4f matrix, int frameU, boolean selected) {
+        RenderSystem.setShaderTexture(0, SpellCardTextures.cardTexture());
+        RenderSystem.setShader(GameRenderer::getPositionTexShader);
+        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+        addCardQuad(buffer, matrix, null, CARD_BACKGROUND_U);
+        if (!selected) {
+            addCardQuad(buffer, matrix, null, frameU);
+        }
+        BufferUploader.drawWithShader(buffer.buildOrThrow());
+    }
+
+    private static void addCardQuad(BufferBuilder buffer, Matrix4f matrix, @Nullable TextureAtlasSprite sheet, int u) {
+        float minU = u / CARD_TEXTURE_SIZE;
+        float maxU = (u + CARD_SIZE) / CARD_TEXTURE_SIZE;
+        float minV = CARD_TEXTURE_V / CARD_TEXTURE_SIZE;
+        float maxV = (CARD_TEXTURE_V + CARD_SIZE) / CARD_TEXTURE_SIZE;
+        if (sheet != null) {
+            minU = sheet.getU(minU);
+            maxU = sheet.getU(maxU);
+            minV = sheet.getV(minV);
+            maxV = sheet.getV(maxV);
+        }
+        addQuad(buffer, matrix, 0, CARD_SIZE, minU, maxU, minV, maxV);
+    }
+
+    private static void addQuad(BufferBuilder buffer, Matrix4f matrix, int start, int size,
+            float minU, float maxU, float minV, float maxV) {
+        int end = start + size;
+        buffer.addVertex(matrix, start, start, 0.0f).setUv(minU, minV);
+        buffer.addVertex(matrix, start, end, 0.0f).setUv(minU, maxV);
+        buffer.addVertex(matrix, end, end, 0.0f).setUv(maxU, maxV);
+        buffer.addVertex(matrix, end, start, 0.0f).setUv(maxU, minV);
     }
 
     private static void drawSelectionBackdrop(GuiGraphics graphics, float x, float y, float emphasis, float opacity) {
+        flushCards();
         PoseStack poseStack = graphics.pose();
         poseStack.pushPose();
         poseStack.translate(x + 11.0f, y + 11.0f, 18.0f);
@@ -387,6 +463,7 @@ public final class SpellCardStackOverlay {
         if (cooldown <= 0.0f) {
             return;
         }
+        flushCards();
         int cooldownHeight = Mth.ceil(ICON_SIZE * cooldown);
         PoseStack poseStack = graphics.pose();
         poseStack.pushPose();
@@ -411,7 +488,13 @@ public final class SpellCardStackOverlay {
             positionCard(poseStack, x, y, 60.0f, frameScale);
         }
         switchAlpha(graphics, opacity);
-        graphics.blit(SkillBarOverlay.TEXTURE, 0, 0, 0, 84, CARD_SIZE, CARD_SIZE);
+        TextureAtlasSprite sheet = SpellCardTextures.cardSheet();
+        if (sheet != null) {
+            addCardQuad(cardBuffer(), poseStack.last().pose(), sheet, 0);
+        } else {
+            flushCards();
+            graphics.blit(SpellCardTextures.cardTexture(), 0, 0, 0, CARD_TEXTURE_V, CARD_SIZE, CARD_SIZE);
+        }
         poseStack.popPose();
     }
 
@@ -424,6 +507,7 @@ public final class SpellCardStackOverlay {
     }
 
     private static void drawDirectionArrow(GuiGraphics graphics, float x, float y, int direction, float progress, float opacity) {
+        flushCards();
         Font font = Minecraft.getInstance().font;
         String arrow = direction < 0 ? UP_ARROW : DOWN_ARROW;
         float pulse = Mth.sin(Mth.clamp(progress, 0.0f, 1.0f) * (float) Math.PI);

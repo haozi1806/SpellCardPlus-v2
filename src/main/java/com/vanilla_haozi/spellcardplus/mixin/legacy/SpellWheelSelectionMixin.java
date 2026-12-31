@@ -1,18 +1,19 @@
-package com.vanilla_haozi.spellcardplus.mixin;
+package com.vanilla_haozi.spellcardplus.mixin.legacy;
 
 import com.vanilla_haozi.spellcardplus.api.SpellCardAnimationApi.SelectionSource;
 import com.vanilla_haozi.spellcardplus.client.SpellCardSelection;
 import com.vanilla_haozi.spellcardplus.config.SpellCardPlusConfig;
 
-import io.redspace.skillcasting.client.overlays.SkillWheelOverlay;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 
-@Mixin(value = SkillWheelOverlay.class, remap = false)
+@Pseudo
+@Mixin(targets = "io.redspace.ironsspellbooks.gui.overlays.SpellWheelOverlay", remap = false)
 public abstract class SpellWheelSelectionMixin {
     @ModifyArg(method = "close()V",
-            at = @At(value = "INVOKE", target = "Lio/redspace/skillcasting/selection/SkillSelectionManager;makeSelection(I)V"),
+            at = @At(value = "INVOKE", target = "Lio/redspace/ironsspellbooks/api/magic/SpellSelectionManager;makeSelection(I)V"),
             index = 0, remap = false)
     private int spellcardPlus$markWheelSelection(int selectedIndex) {
         if (SpellCardPlusConfig.acceptsKeyboard()) {
