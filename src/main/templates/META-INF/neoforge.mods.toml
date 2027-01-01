@@ -14,7 +14,8 @@ displayName="${mod_name}" #mandatory
 
 authors="§mCioraSt§r,SunXiaoChuan258,vanilla_haozi"
 
-displayTest="MATCH_VERSION"
+# This is a client-only HUD and has no server component.
+displayTest="IGNORE_ALL_VERSION"
 
 description='''
 Iron's Spells spell card stack HUD, recovered as a standalone client mod.

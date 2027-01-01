@@ -31,11 +31,16 @@ final class SpellCardInfo {
 
     static void render(GuiGraphics graphics, float x, float y, LocalPlayer player, SpellCardBackend backend, Card card,
             int index, int count, SpellCardState state, long now) {
-        if (card != cachedCard || now - refreshedAt >= REFRESH_INTERVAL_MILLIS) {
+        boolean refreshDetails = card != cachedCard || now - refreshedAt >= REFRESH_INTERVAL_MILLIS;
+        if (refreshDetails) {
             cachedCard = card;
             refreshedAt = now;
             details = backend.details(player, card);
             title = Component.empty().append(details.name()).append("  " + (index + 1) + "/" + count);
+            // Cooldown text belongs to the selected card and must not survive a details refresh.
+            cooldownText = null;
+            lastCooldownBucket = -1;
+            lastCooldownTotal = -1;
         }
         if (details.cooldownRow() >= 0) {
             int total = state.totalCooldown() < 0 ? details.baseCooldown() : state.totalCooldown();
@@ -46,6 +51,8 @@ final class SpellCardInfo {
                 lastCooldownTotal = total;
                 lastCooldownBucket = bucket;
             }
+        } else {
+            cooldownText = null;
         }
 
         Font font = Minecraft.getInstance().font;

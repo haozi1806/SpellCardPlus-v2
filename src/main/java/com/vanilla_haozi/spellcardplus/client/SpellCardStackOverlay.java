@@ -591,9 +591,6 @@ public final class SpellCardStackOverlay {
     }
 
     static void reset() {
-        if (deckPlayer == null) {
-            return;
-        }
         deckPlayer = null;
         deckCards = List.of();
         SpellCardInfo.reset();
@@ -605,5 +602,6 @@ public final class SpellCardStackOverlay {
         verticalOffsetStart = 0.0f;
         lastScrollChangedAt = Long.MIN_VALUE;
         lastSelectionChangedAt = Long.MIN_VALUE;
+        configSnapshotAt = Long.MIN_VALUE;
     }
 }
